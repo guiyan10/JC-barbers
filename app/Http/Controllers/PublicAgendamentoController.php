@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Mail\AgendamentoConfirmadoMail;
 use App\Models\Agendamento;
 use App\Models\Cliente;
+use App\Models\Plano;
 use App\Models\Servico;
 use App\Services\WhatsAppService;
 use Carbon\Carbon;
@@ -28,10 +29,16 @@ class PublicAgendamentoController extends Controller
         $servicos = Servico::query()
             ->where('ativo', true)
             ->orderBy('nome')
-            ->get(['id', 'nome', 'preco', 'duracao_estimada']);
+            ->get(['id', 'nome', 'descricao', 'preco', 'duracao_estimada']);
+
+        $planos = Plano::query()
+            ->where('ativo', true)
+            ->orderBy('valor')
+            ->get(['id', 'nome', 'descricao', 'valor', 'limite_mensal', 'duracao_dias']);
 
         return view('public.agendamento', [
             'servicos' => $servicos,
+            'planos' => $planos,
             'minDateTime' => now()->format('Y-m-d\TH:i'),
         ]);
     }

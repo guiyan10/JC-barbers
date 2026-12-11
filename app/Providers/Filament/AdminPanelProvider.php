@@ -9,6 +9,7 @@ use App\Filament\Resources\ClienteResource;
 use App\Filament\Resources\AgendamentoResource;
 use App\Filament\Resources\PlanoResource;
 use App\Filament\Resources\ServicoResource;
+use Filament\Enums\ThemeMode;
 use Filament\Pages;
 use Filament\Panel;
 use Filament\PanelProvider;
@@ -31,13 +32,29 @@ class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->path('admin')
             ->login()
-            ->brandName('JC BARBER')
-            ->brandLogo(asset('images/logo.svg'))
-            ->brandLogoHeight('4rem')
-            ->favicon(asset('images/logo.svg'))
-            ->darkModeBrandLogo(asset('images/logo.svg'))
+            ->brandName('JC Barbers')
+            ->brandLogo(asset('images/jc-barbers-logo.jpg'))
+            ->brandLogoHeight('3.5rem')
+            ->favicon(asset('images/jc-barbers-logo.jpg'))
+            ->darkModeBrandLogo(asset('images/jc-barbers-logo.jpg'))
+            ->defaultThemeMode(ThemeMode::Dark)
             ->colors([
-                'primary' => Color::Amber,
+                // Paleta do site JC Barbers: azul "azure" hsl(205 39% L) + neutros "noir".
+                // 500 = cor principal do site (#406f91), 400 = "azure glow".
+                'primary' => [
+                    50 => '#f1f5f9',
+                    100 => '#e3ecf3',
+                    200 => '#c6d9e6',
+                    300 => '#9cbcd3',
+                    400 => '#6a9bbe',
+                    500 => '#406f91',
+                    600 => '#355c79',
+                    700 => '#2c4c63',
+                    800 => '#223c4e',
+                    900 => '#162632',
+                    950 => '#101b23',
+                ],
+                'gray' => Color::Neutral,
             ])
             ->resources([
                 ClienteResource::class,
