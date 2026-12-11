@@ -14,7 +14,6 @@ use Filament\Pages;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
-use Filament\Widgets;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
@@ -67,12 +66,16 @@ class AdminPanelProvider extends PanelProvider
                 Pages\Dashboard::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
-            ->widgets([
-                Widgets\AccountWidget::class,
-            ])
+            // O menu do usuário (perfil, tema, sair) fica no rodapé da sidebar,
+            // no lugar do card "Bem-vindo / Logout" do dashboard e do avatar da topbar.
+            ->userMenu(false)
             ->renderHook(
                 \Filament\View\PanelsRenderHook::STYLES_AFTER,
                 fn () => view('filament.custom-styles')
+            )
+            ->renderHook(
+                \Filament\View\PanelsRenderHook::SIDEBAR_FOOTER,
+                fn () => view('filament.sidebar-user-menu')
             )
             ->middleware([
                 EncryptCookies::class,
