@@ -2,17 +2,32 @@
 
 namespace App\Filament\Widgets;
 
+use App\Filament\Widgets\Concerns\HasPeriodoFilter;
 use App\Models\Agendamento;
 use Carbon\Carbon;
+use Filament\Support\RawJs;
 use Filament\Widgets\ChartWidget;
 
 class AtendimentosChartWidget extends ChartWidget
 {
+    use HasPeriodoFilter;
+
+    public ?string $filter = 'month';
+
     protected static ?int $sort = 2;
+
+    protected ?string $maxHeight = '280px';
 
     public function getHeading(): string
     {
         return 'Atendimentos por Período';
+    }
+
+    public function getDescription(): ?string
+    {
+        $total = array_sum($this->getCachedData()['datasets'][0]['data'] ?? []);
+
+        return $total . ' ' . ($total === 1 ? 'atendimento finalizado' : 'atendimentos finalizados') . ' · ' . $this->getPeriodoLabel();
     }
 
     public function getColumnSpan(): int | array
@@ -23,64 +38,70 @@ class AtendimentosChartWidget extends ChartWidget
         ];
     }
 
-    public ?string $periodo = 'month';
-
     protected function getData(): array
     {
-        $periodo = $this->getPeriodo();
-        $inicio = $periodo['inicio'];
-        $fim = $periodo['fim'];
-        $dias = Carbon::parse($inicio)->diffInDays(Carbon::parse($fim));
+        ['inicio' => $inicio, 'fim' => $fim] = $this->getPeriodo();
 
-        // Se for mais de 30 dias, agrupar por semana, senão por dia
-        if ($dias > 30) {
-            $labels = [];
-            $data = [];
-            $semanaAtual = Carbon::parse($inicio)->startOfWeek();
-            $fimSemana = Carbon::parse($fim);
+        $labels = [];
+        $data = [];
 
-            while ($semanaAtual->lte($fimSemana)) {
-                $fimSemanaAtual = $semanaAtual->copy()->endOfWeek();
-                if ($fimSemanaAtual->gt($fimSemana)) {
-                    $fimSemanaAtual = $fimSemana;
-                }
+        if (($this->filter ?? 'month') === 'today') {
+            // Hoje: agrupa por hora dentro do expediente
+            for ($hora = 8; $hora < 20; $hora++) {
+                $inicioHora = $inicio->copy()->setTime($hora, 0);
+                $labels[] = sprintf('%02dh', $hora);
+                $data[] = $this->contarFinalizados($inicioHora, $inicioHora->copy()->endOfHour());
+            }
+        } elseif ($inicio->diffInDays($fim) > 31) {
+            // Trimestre: agrupa por semana
+            $semana = $inicio->copy()->startOfWeek();
 
-                $labels[] = $semanaAtual->format('d/m') . ' - ' . $fimSemanaAtual->format('d/m');
-                $data[] = Agendamento::where('status', Agendamento::STATUS_FINALIZADO)
-                    ->whereBetween('data_hora', [$semanaAtual, $fimSemanaAtual])
-                    ->count();
-
-                $semanaAtual->addWeek();
+            while ($semana->lte($fim)) {
+                // Recorta a 1ª e a última semana para não contar dias fora do período
+                $inicioSemana = $semana->copy()->max($inicio);
+                $fimSemana = $semana->copy()->endOfWeek()->min($fim);
+                $labels[] = $inicioSemana->format('d/m');
+                $data[] = $this->contarFinalizados($inicioSemana, $fimSemana);
+                $semana->addWeek();
             }
         } else {
-            $labels = [];
-            $data = [];
-            $dataAtual = Carbon::parse($inicio);
-            $fimData = Carbon::parse($fim);
+            // Semana / mês: agrupa por dia
+            $dia = $inicio->copy();
 
-            while ($dataAtual->lte($fimData)) {
-                $labels[] = $dataAtual->format('d/m');
-                $data[] = Agendamento::where('status', Agendamento::STATUS_FINALIZADO)
-                    ->whereDate('data_hora', $dataAtual)
-                    ->count();
-
-                $dataAtual->addDay();
+            while ($dia->lte($fim)) {
+                $labels[] = $dia->format('d/m');
+                $data[] = $this->contarFinalizados($dia->copy()->startOfDay(), $dia->copy()->endOfDay());
+                $dia->addDay();
             }
         }
 
         return [
             'datasets' => [
                 [
-                    'label' => 'Atendimentos Finalizados',
+                    'label' => 'Atendimentos finalizados',
                     'data' => $data,
-                    'backgroundColor' => 'rgba(251, 191, 36, 0.2)',
-                    'borderColor' => 'rgb(251, 191, 36)',
-                    'borderWidth' => 2,
-                    'fill' => true,
+                    'fill' => 'origin',
+                    'tension' => 0.35,
+                    'cubicInterpolationMode' => 'monotone',
                 ],
             ],
             'labels' => $labels,
         ];
+    }
+
+    /**
+     * Intervalos que ainda não começaram ficam vazios (null), para a linha
+     * terminar em "agora" em vez de despencar para zero nos dias futuros.
+     */
+    protected function contarFinalizados(Carbon $inicio, Carbon $fim): ?int
+    {
+        if ($inicio->isFuture()) {
+            return null;
+        }
+
+        return Agendamento::where('status', Agendamento::STATUS_FINALIZADO)
+            ->whereBetween('data_hora', [$inicio, $fim])
+            ->count();
     }
 
     protected function getType(): string
@@ -88,33 +109,50 @@ class AtendimentosChartWidget extends ChartWidget
         return 'line';
     }
 
-    protected function getPeriodo(): array
+    protected function getOptions(): RawJs
     {
-        $filtro = $this->periodo ?? 'month';
+        $cor = static::jsCorSerie();
 
-        return match($filtro) {
-            'today' => [
-                'inicio' => Carbon::today()->startOfDay(),
-                'fim' => Carbon::today()->endOfDay(),
-            ],
-            'week' => [
-                'inicio' => Carbon::now()->startOfWeek(),
-                'fim' => Carbon::now()->endOfWeek(),
-            ],
-            'month' => [
-                'inicio' => Carbon::now()->startOfMonth(),
-                'fim' => Carbon::now()->endOfMonth(),
-            ],
-            'quarter' => [
-                'inicio' => Carbon::now()->startOfQuarter(),
-                'fim' => Carbon::now()->endOfQuarter(),
-            ],
-            default => [
-                'inicio' => Carbon::now()->startOfMonth(),
-                'fim' => Carbon::now()->endOfMonth(),
-            ],
-        };
+        return RawJs::make(<<<JS
+            {
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                datasets: {
+                    line: {
+                        borderColor: {$cor},
+                        borderWidth: 2,
+                        pointBackgroundColor: {$cor},
+                        pointBorderColor: 'transparent',
+                        pointRadius: (ctx) => (ctx.chart.data.labels.length <= 14 ? 4 : 0),
+                        pointHoverRadius: 6,
+                        pointHoverBorderWidth: 2,
+                        pointHoverBorderColor: (document.documentElement.classList.contains('dark') ? '#171717' : '#ffffff'),
+                        backgroundColor: (document.documentElement.classList.contains('dark') ? 'rgba(90, 159, 214, 0.16)' : 'rgba(52, 117, 170, 0.12)'),
+                    },
+                },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        displayColors: false,
+                        padding: 10,
+                        cornerRadius: 6,
+                        titleFont: { weight: '600' },
+                        callbacks: {
+                            label: (ctx) => ctx.parsed.y + (ctx.parsed.y === 1 ? ' atendimento' : ' atendimentos'),
+                        },
+                    },
+                },
+                scales: {
+                    x: {
+                        ticks: { maxRotation: 0, autoSkipPadding: 12 },
+                    },
+                    y: {
+                        beginAtZero: true,
+                        grace: '10%',
+                        ticks: { precision: 0, maxTicksLimit: 5 },
+                    },
+                },
+            }
+        JS);
     }
-
 }
-

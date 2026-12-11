@@ -2,18 +2,30 @@
 
 namespace App\Filament\Widgets;
 
+use App\Filament\Widgets\Concerns\HasPeriodoFilter;
 use App\Models\Agendamento;
 use App\Models\Servico;
-use Carbon\Carbon;
+use Filament\Support\RawJs;
 use Filament\Widgets\ChartWidget;
 
 class ServicosChartWidget extends ChartWidget
 {
+    use HasPeriodoFilter;
+
+    public ?string $filter = 'month';
+
     protected static ?int $sort = 3;
+
+    protected ?string $maxHeight = '280px';
 
     public function getHeading(): string
     {
         return 'Serviços Mais Solicitados';
+    }
+
+    public function getDescription(): ?string
+    {
+        return 'Top 5 por atendimentos finalizados · ' . $this->getPeriodoLabel();
     }
 
     public function getColumnSpan(): int | array
@@ -24,50 +36,29 @@ class ServicosChartWidget extends ChartWidget
         ];
     }
 
-    public ?string $periodo = 'month';
-
     protected function getData(): array
     {
-        $periodo = $this->getPeriodo();
-        $inicio = $periodo['inicio'];
-        $fim = $periodo['fim'];
+        ['inicio' => $inicio, 'fim' => $fim] = $this->getPeriodo();
 
-        // Buscar top 5 serviços mais solicitados no período
         $servicos = Servico::withCount([
             'agendamentos' => function ($query) use ($inicio, $fim) {
                 $query->where('status', Agendamento::STATUS_FINALIZADO)
                     ->whereBetween('data_hora', [$inicio, $fim]);
-            }
+            },
         ])
-        ->orderBy('agendamentos_count', 'desc')
-        ->limit(5)
-        ->get();
-
-        $labels = $servicos->pluck('nome')->toArray();
-        $data = $servicos->pluck('agendamentos_count')->toArray();
-
-        // Cores para o gráfico
-        $colors = [
-            'rgba(251, 191, 36, 0.8)',   // Amber
-            'rgba(245, 158, 11, 0.8)',   // Amber darker
-            'rgba(217, 119, 6, 0.8)',    // Orange
-            'rgba(194, 65, 12, 0.8)',    // Orange darker
-            'rgba(154, 52, 18, 0.8)',     // Red
-        ];
+            ->orderByDesc('agendamentos_count')
+            ->orderBy('nome')
+            ->limit(5)
+            ->get();
 
         return [
             'datasets' => [
                 [
-                    'label' => 'Quantidade de Atendimentos',
-                    'data' => $data,
-                    'backgroundColor' => array_slice($colors, 0, count($data)),
-                    'borderColor' => array_map(function($color) {
-                        return str_replace('0.8', '1', $color);
-                    }, array_slice($colors, 0, count($data))),
-                    'borderWidth' => 2,
+                    'label' => 'Atendimentos',
+                    'data' => $servicos->pluck('agendamentos_count')->toArray(),
                 ],
             ],
-            'labels' => $labels,
+            'labels' => $servicos->pluck('nome')->toArray(),
         ];
     }
 
@@ -76,33 +67,50 @@ class ServicosChartWidget extends ChartWidget
         return 'bar';
     }
 
-    protected function getPeriodo(): array
+    protected function getOptions(): RawJs
     {
-        $filtro = $this->periodo ?? 'month';
+        $cor = static::jsCorSerie();
 
-        return match($filtro) {
-            'today' => [
-                'inicio' => Carbon::today()->startOfDay(),
-                'fim' => Carbon::today()->endOfDay(),
-            ],
-            'week' => [
-                'inicio' => Carbon::now()->startOfWeek(),
-                'fim' => Carbon::now()->endOfWeek(),
-            ],
-            'month' => [
-                'inicio' => Carbon::now()->startOfMonth(),
-                'fim' => Carbon::now()->endOfMonth(),
-            ],
-            'quarter' => [
-                'inicio' => Carbon::now()->startOfQuarter(),
-                'fim' => Carbon::now()->endOfQuarter(),
-            ],
-            default => [
-                'inicio' => Carbon::now()->startOfMonth(),
-                'fim' => Carbon::now()->endOfMonth(),
-            ],
-        };
+        return RawJs::make(<<<JS
+            {
+                indexAxis: 'y',
+                maintainAspectRatio: false,
+                datasets: {
+                    bar: {
+                        backgroundColor: {$cor},
+                        hoverBackgroundColor: (document.documentElement.classList.contains('dark') ? '#7fb6e2' : '#2a6293'),
+                        borderWidth: 0,
+                        borderRadius: 4,
+                        borderSkipped: 'start',
+                        maxBarThickness: 22,
+                        categoryPercentage: 0.75,
+                    },
+                },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        displayColors: false,
+                        padding: 10,
+                        cornerRadius: 6,
+                        titleFont: { weight: '600' },
+                        callbacks: {
+                            label: (ctx) => ctx.parsed.x + (ctx.parsed.x === 1 ? ' atendimento' : ' atendimentos'),
+                        },
+                    },
+                },
+                scales: {
+                    x: {
+                        beginAtZero: true,
+                        grace: '10%',
+                        grid: { display: true },
+                        ticks: { precision: 0, maxTicksLimit: 5 },
+                    },
+                    y: {
+                        grid: { display: false },
+                        ticks: { autoSkip: false },
+                    },
+                },
+            }
+        JS);
     }
-
 }
-
